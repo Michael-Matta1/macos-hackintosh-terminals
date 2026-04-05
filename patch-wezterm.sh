@@ -100,8 +100,12 @@ codesign --force --deep --sign - /Applications/WezTerm-vm.app
 xattr -dr com.apple.quarantine /Applications/WezTerm-vm.app
 
 # ── 11. Add to PATH ───────────────────────────────────────────────────────────
-echo "Adding WezTerm-vm to PATH in ~/.zshrc..."
+echo "Adding WezTerm-vm to PATH..."
 WEZTERM_PATH_LINE='export PATH="/Applications/WezTerm-vm.app/Contents/MacOS:$PATH"'
+
+# Create ~/.zshrc if it doesn't exist
+touch ~/.zshrc
+
 if ! grep -q "WezTerm-vm.app" ~/.zshrc; then
   echo "$WEZTERM_PATH_LINE" >> ~/.zshrc
   echo "✓ Added to ~/.zshrc"
@@ -109,12 +113,28 @@ else
   echo "✓ Already in ~/.zshrc, skipping."
 fi
 
+# Also add to ~/.zprofile for login shells (covers all terminal cases on macOS)
+touch ~/.zprofile
+if ! grep -q "WezTerm-vm.app" ~/.zprofile; then
+  echo "$WEZTERM_PATH_LINE" >> ~/.zprofile
+  echo "✓ Added to ~/.zprofile"
+else
+  echo "✓ Already in ~/.zprofile, skipping."
+fi
+
+# Apply immediately to the current session so wezterm works right away
+export PATH="/Applications/WezTerm-vm.app/Contents/MacOS:$PATH"
+
 echo ""
 echo "========================================="
 echo "  ✓ Done! WezTerm-vm.app is ready."
 echo "========================================="
 echo ""
-echo "Run this to apply PATH changes, then verify:"
-echo "  source ~/.zshrc"
-echo "  which wezterm"
-echo "  wezterm --version"
+
+# Verify the install worked
+if command -v wezterm &>/dev/null; then
+  echo "✓ wezterm is available: $(wezterm --version)"
+else
+  echo "⚠ wezterm not found in current session."
+  echo "  Run: source ~/.zshrc"
+fi
