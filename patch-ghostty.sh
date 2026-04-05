@@ -73,8 +73,23 @@ git checkout v1.1.3
 # This fetches mach-glfw (and other deps) into ~/.cache/zig/p/
 # The build will fail (breakpad/sentry errors) but that's fine —
 # we just need the GLFW source to be downloaded so we can patch it.
+# We retry up to 5 times because the fetch can fail with transient network errors
+# (e.g. "invalid HTTP response: EndOfStream").
 echo "[3/7] Fetching dependencies (build will fail — that's expected)..."
-$ZIG013 build -Dapp-runtime=glfw -Dsentry=false 2>&1 | head -5 || true
+MAX_RETRIES=5
+RETRY=0
+NSGL_FILE=""
+while [ $RETRY -lt $MAX_RETRIES ]; do
+  $ZIG013 build -Dapp-runtime=glfw -Dsentry=false 2>&1 | head -5 || true
+  NSGL_FILE=$(find ~/.cache/zig -name "nsgl_context.m" 2>/dev/null | head -1)
+  if [ -n "$NSGL_FILE" ]; then
+    echo "✓ Dependencies fetched (attempt $((RETRY + 1)))."
+    break
+  fi
+  RETRY=$((RETRY + 1))
+  echo "  nsgl_context.m not found yet, retrying ($RETRY/$MAX_RETRIES)..."
+  sleep 2
+done
 
 # ── 8. Patch 1: GLFW nsgl_context.m ──────────────────────────────────────────
 # mach-glfw is downloaded into ~/.cache/zig/p/ with a hash-based path.
@@ -84,12 +99,10 @@ $ZIG013 build -Dapp-runtime=glfw -Dsentry=false 2>&1 | head -5 || true
 #           → forces Apple's CPU software renderer
 # Source: https://github.com/glfw/glfw/issues/2080
 echo "[4/7] Patching GLFW software renderer..."
-NSGL_FILE=$(find ~/.cache/zig -name "nsgl_context.m" 2>/dev/null | head -1)
 
 if [ -z "$NSGL_FILE" ]; then
-  echo "ERROR: nsgl_context.m not found in Zig cache."
-  echo "Dependency fetch may have failed. Try running:"
-  echo "  $ZIG013 build -Dapp-runtime=glfw -Dsentry=false"
+  echo "ERROR: nsgl_context.m not found in Zig cache after $MAX_RETRIES attempts."
+  echo "Please check your internet connection and re-run the script."
   exit 1
 fi
 
@@ -274,8 +287,12 @@ codesign --force --deep --sign - /Applications/ghostty-vm.app
 xattr -dr com.apple.quarantine /Applications/ghostty-vm.app
 
 # ── 15. Add to PATH ───────────────────────────────────────────────────────────
-echo "Adding ghostty-vm to PATH in ~/.zshrc..."
+echo "Adding ghostty-vm to PATH..."
 GHOSTTY_PATH_LINE='export PATH="/Applications/ghostty-vm.app/Contents/MacOS:$PATH"'
+
+# Create ~/.zshrc if it doesn't exist
+touch ~/.zshrc
+
 if ! grep -q "ghostty-vm.app" ~/.zshrc; then
   echo "$GHOSTTY_PATH_LINE" >> ~/.zshrc
   echo "✓ Added to ~/.zshrc"
@@ -283,15 +300,32 @@ else
   echo "✓ Already in ~/.zshrc, skipping."
 fi
 
+# Also add to ~/.zprofile for login shells (covers all terminal cases on macOS)
+touch ~/.zprofile
+if ! grep -q "ghostty-vm.app" ~/.zprofile; then
+  echo "$GHOSTTY_PATH_LINE" >> ~/.zprofile
+  echo "✓ Added to ~/.zprofile"
+else
+  echo "✓ Already in ~/.zprofile, skipping."
+fi
+
+# Apply immediately to the current session so ghostty works right away
+export PATH="/Applications/ghostty-vm.app/Contents/MacOS:$PATH"
+
 echo ""
 echo "========================================="
 echo "  ✓ Done! ghostty-vm.app is ready."
 echo "========================================="
 echo ""
-echo "Run this to apply PATH changes, then verify:"
-echo "  source ~/.zshrc"
-echo "  which ghostty"
-echo "  ghostty --version"
+
+# Verify the install worked
+if command -v ghostty &>/dev/null; then
+  echo "✓ ghostty is available: $(ghostty --version)"
+else
+  echo "⚠ ghostty not found in current session."
+  echo "  Run: source ~/.zshrc"
+fi
+
 echo ""
 echo "NOTE: GLFW mode has some limitations vs native Ghostty:"
 echo "  - No native macOS tabs or splits"
